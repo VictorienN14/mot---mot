@@ -69,7 +69,8 @@ nav.tabs button.on{color:var(--accent);font-weight:700}
 .word-row .main{flex:1;min-width:0}
 .word-row .en{font-weight:700;font-family:'Bricolage Grotesque',sans-serif;font-size:17px}
 .dot{width:10px;height:10px;border-radius:5px;flex:none}
-.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:96px;background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;z-index:50;max-width:90vw}
+@keyframes pop{from{opacity:0;transform:translate(-50%,12px)}to{opacity:1;transform:translate(-50%,0)}}
+.toast{animation:pop .25s ease-out;position:fixed;left:50%;transform:translateX(-50%);bottom:96px;background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;z-index:50;max-width:90vw}
 .sync{font-size:12px;display:inline-flex;align-items:center;gap:6px;color:var(--muted)}
 .sync i{width:8px;height:8px;border-radius:4px;display:inline-block;background:#B9BDCC}
 .sync.ok i{background:var(--ok)}.sync.busy i{background:var(--orange)}.sync.err i{background:var(--ko)}
@@ -156,7 +157,8 @@ function toast(msg, ms = 2600) {
 /* ---------- données ---------- */
 function emptyData() { return { v: 1, words: [], themes: [], deleted: [], days: [], updated: nowIso() }; }
 let data = (() => { try { return JSON.parse(localStorage.getItem(STORE_KEY)) || emptyData(); } catch { return emptyData(); } })();
-let cfg = (() => { try { return Object.assign({ mode: 'local', clientId: '', ghRepo: '', ghToken: '', direction: 'mix', length: 15, autoEx: true }, JSON.parse(localStorage.getItem(CFG_KEY)) || {}); } catch { return { mode: 'local', direction: 'mix', length: 15, autoEx: true }; } })();
+let cfg = (() => { try { return Object.assign({ mode: 'local', clientId: '', ghRepo: '', ghToken: '', direction: 'fr', length: 15, autoEx: true }, JSON.parse(localStorage.getItem(CFG_KEY)) || {}); } catch { return { mode: 'local', direction: 'fr', length: 15, autoEx: true }; } })();
+if ((cfg.v || 1) < 2) { cfg.direction = 'fr'; cfg.v = 2; try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch {} }
 const saveCfg = () => { try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch {} };
 
 let pushTimer = null;
@@ -174,6 +176,7 @@ function ensureTheme(n) {
 }
 const isDue = w => (w.due || today()) <= today();
 const mastered = w => (w.box || 0) >= 3;
+const progress = ws => ws.length ? Math.round(100 * ws.reduce((t, w) => t + Math.min(w.box || 0, 3), 0) / (3 * ws.length)) : 0;
 
 /* fusion de deux versions (PC / téléphone) : mot par mot, la plus récente gagne */
 function merge(a, b) {
@@ -189,6 +192,7 @@ function merge(a, b) {
   out.themes = [...th.values()];
   out.days = [...new Set([...(a.days || []), ...(b.days || [])])].sort();
   out.updated = (a.updated || '') > (b.updated || '') ? a.updated : b.updated;
+  out.exv = Math.max(a.exv || 1, b.exv || 1);
   return out;
 }
 
@@ -286,10 +290,11 @@ async function syncNow(interactive = false) {
       catch (e) { if (e.message !== 'conflict' || attempt === 1) throw e; }
     }
     setSync('ok', 'Synchronisé à ' + new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }));
+    if (interactive) toast((cfg.mode === 'github' ? 'Connecté à GitHub' : 'Connecté à OneDrive') + ' : ' + data.words.length + ' mot' + (data.words.length > 1 ? 's' : '') + ' synchronisé' + (data.words.length > 1 ? 's' : ''), 3500);
     if (!quiz) render();
   } catch (e) {
     console.warn(e); setSync('err', e.message);
-    if (interactive) toast(e.message, 4000);
+    if (interactive) { toast(e.message, 4000); if (!quiz) render(); }
   } finally { syncing = false; }
 }
 
@@ -327,21 +332,28 @@ function speak(text, lang = 'en-GB') {
 }
 
 /* ---------- exemple automatique (dictionnaire anglais gratuit) ---------- */
+const POS = { Nom: 'noun', Verbe: 'verb', Adjectif: 'adjective', Adverbe: 'adverb' };
 async function fetchExample(w) {
-  const term = (w.en[0] || '').replace(/^to\s+/i, '').trim();
-  if (!term || term.split(' ').length > 3) return;
+  if (w.exBad) return;
+  const raw = (w.en[0] || '').trim();
+  const pos = /^to\s+/i.test(raw) ? 'verb' : POS[w.nat];
+  const term = raw.replace(/^to\s+/i, '').trim();
+  if (!term || !pos || term.split(' ').length > 3) return; // sans nature connue, on ne devine pas le sens
   try {
     const r = await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(term));
     if (!r.ok) return;
     const j = await r.json(); let ex = null, ph = null;
+    const re = new RegExp('\\b' + term.split(' ')[0].slice(0, Math.max(3, term.length - 2)), 'i');
     for (const e of j) {
       ph = ph || e.phonetic || (e.phonetics || []).map(p => p.text).find(Boolean);
-      for (const m of e.meanings || []) for (const d of m.definitions || []) {
-        if (!ex && d.example && new RegExp('\\b' + term.split(' ')[0].slice(0, Math.max(3, term.length - 2)), 'i').test(d.example)) ex = d.example;
+      for (const m of e.meanings || []) {
+        if (m.partOfSpeech !== pos) continue;
+        for (const d of m.definitions || []) if (!ex && d.example && re.test(d.example)) ex = d.example;
       }
     }
     const cur = data.words.find(x => x.id === w.id); if (!cur) return;
-    if (ex) cur.ex = ex; if (ph) cur.ph = ph; cur.upd = nowIso(); save();
+    if (ex) cur.ex = ex; else delete cur.ex;
+    if (ph) cur.ph = ph; cur.upd = nowIso(); save();
   } catch {}
 }
 
@@ -373,9 +385,9 @@ function streak() {
 function vHome() {
   const due = data.words.filter(isDue).length, st = streak();
   const themes = data.themes.map(t => {
-    const ws = data.words.filter(w => w.theme === t.name); const p = ws.length ? Math.round(100 * ws.filter(mastered).length / ws.length) : 0;
+    const ws = data.words.filter(w => w.theme === t.name); const p = progress(ws);
     const c = PALETTE[t.c % PALETTE.length];
-    return ws.length ? `<button class="theme-tile" style="background:${c.bg};color:var(--ink)" data-quiz-theme="${esc(t.name)}"><span style="font-weight:600;font-size:15px">${esc(t.name)}</span><span class="small" style="color:${c.fg}">${ws.length} mot${ws.length > 1 ? 's' : ''} · ${p} % sus</span><span class="bar"><span style="width:${p}%;background:${c.bar}"></span></span></button>` : '';
+    return ws.length ? `<button class="theme-tile" style="background:${c.bg};color:var(--ink)" data-quiz-theme="${esc(t.name)}"><span style="font-weight:600;font-size:15px">${esc(t.name)}</span><span class="small" style="color:${c.fg}">${ws.length} mot${ws.length > 1 ? 's' : ''} · ${p} % maîtrisé</span><span class="bar"><span style="width:${p}%;background:${c.bar}"></span></span></button>` : '';
   }).join('');
   return `<main>
     <div class="row between"><h1 style="font-size:28px">Mes mots</h1>
@@ -389,7 +401,7 @@ function vHome() {
       ${due ? '' : `<button class="btn" style="background:transparent;border-color:#fff;color:#fff" data-start="random">Quiz au hasard quand même</button>`}
     </div>` : `<div class="empty"><div class="disp" style="font-size:22px;color:var(--ink);margin-bottom:6px">Ta base est vide</div>Ajoute le premier mot qui t'a bloqué.</div>`}
     <button class="btn dashed" style="height:56px" data-go="add">${icon('plus', 20, 2.4)}Un mot m'a bloqué</button>
-    ${themes ? `<div class="col"><div class="row between" style="align-items:baseline"><h2 style="font-size:19px">Par thème</h2><span class="small muted">${data.words.length} mots · ${data.words.filter(mastered).length} sus</span></div><div class="grid2">${themes}</div></div>` : ''}
+    ${themes ? `<div class="col"><div class="row between" style="align-items:baseline"><h2 style="font-size:19px">Par thème</h2><span class="small muted">${data.words.length} mots · ${data.words.filter(mastered).length} maîtrisés</span></div><div class="grid2">${themes}</div></div>` : ''}
   </main>`;
 }
 
@@ -491,7 +503,7 @@ function vQuiz() {
     fb = `<div class="feedback" style="box-shadow:4px 4px 0 ${okish ? 'var(--ok)' : a.r === 'typo' ? 'var(--orange)' : 'var(--ko)'}">
       <div class="row disp" style="font-size:20px;color:${col}">${okish ? icon('check', 20, 3) : ''}${title}</div>
       ${okish ? (others.length ? `<div class="small">Aussi accepté : <strong>${esc(others.join(', '))}</strong></div>` : '') : `<div>Réponse attendue : <strong class="disp" style="font-weight:800">${esc(expected.join(', '))}</strong></div>`}
-      ${w.ex && it.dir !== 'cloze' ? `<div style="font-size:15px;line-height:1.4;padding:10px 12px;border-radius:12px;background:var(--soft)">« ${esc(w.ex)} »</div>` : ''}
+      ${w.ex && it.dir !== 'cloze' ? `<div style="font-size:15px;line-height:1.4;padding:10px 12px;border-radius:12px;background:var(--soft)">« ${esc(w.ex)} »<br><button data-badex style="margin-top:6px;background:none;border:none;padding:4px 0;font-size:13px;color:var(--muted);text-decoration:underline">Exemple hors sujet ? Le retirer</button></div>` : ''}
       <div class="row between"><span class="small muted">${okish ? 'Revient dans ' + INTERVALS[Math.min(w.box || 0, INTERVALS.length - 1)] + ' jour' + (INTERVALS[Math.min(w.box || 0, INTERVALS.length - 1)] > 1 ? 's' : '') : 'Revient à la fin de la session et demain'}</span>
       <button class="icon-btn" aria-label="Écouter" data-say="${esc(w.en[0])}">${icon('sound', 18)}</button></div>
       ${!okish ? `<button class="btn sm" data-force>J'avais juste, compter comme bon</button>` : ''}
@@ -575,7 +587,7 @@ function vSettings() {
     <div class="row between"><h1 style="font-size:26px">Réglages</h1><button class="icon-btn" aria-label="Fermer" data-go="home">${icon('close', 16, 2.6)}</button></div>
     <div class="col"><span class="label">Où sont rangés mes mots</span><div class="row wrap">
       ${[['local', 'Cet appareil'], ['onedrive', 'OneDrive'], ['github', 'GitHub privé']].map(([k, l]) => `<button class="seg ${cfg.mode === k ? 'on' : ''}" data-mode="${k}">${l}</button>`).join('')}</div>
-      <span class="small muted">${{ local: 'Les mots restent dans ce navigateur. Pas de synchro entre téléphone et PC.', onedrive: 'Un seul fichier, mots.json, dans OneDrive › Applications › (nom de ton appli). L’appli n’a accès à rien d’autre.', github: 'Un seul fichier, mots.json, dans un dépôt privé dédié. Le jeton n’a accès qu’à ce dépôt.' }[cfg.mode]}</span></div>
+      ${cfg.mode !== 'local' ? syncBadge() : ''}<span class="small muted">${{ local: 'Les mots restent dans ce navigateur. Pas de synchro entre téléphone et PC.', onedrive: 'Un seul fichier, mots.json, dans OneDrive › Applications › (nom de ton appli). L’appli n’a accès à rien d’autre.', github: 'Un seul fichier, mots.json, dans un dépôt privé dédié. Le jeton n’a accès qu’à ce dépôt.' }[cfg.mode]}</span></div>
     ${cfg.mode === 'onedrive' ? `<div class="card col">
       <label class="label" for="s-cid">Identifiant de l'application (client ID)</label>
       <input class="input" id="s-cid" value="${esc(cfg.clientId)}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" style="font-size:14px;height:46px" spellcheck="false">
@@ -627,10 +639,11 @@ function bind() {
       const isNew = !w;
       if (!w) { w = { id: uid(), at: nowIso(), box: 0, due: today() }; data.words.push(w); }
       const enChanged = w.en && w.en[0] !== en[0];
+      const natChanged = !isNew && w.nat !== draft.nat;
       Object.assign(w, { fr, en, nat: draft.nat, theme: draft.theme, upd: nowIso() });
-      if (enChanged) { delete w.ex; delete w.ph; }
+      if (enChanged || natChanged) { delete w.ex; delete w.ph; delete w.exBad; }
       save();
-      if (cfg.autoEx && (isNew || enChanged)) fetchExample(w);
+      if (cfg.autoEx && (isNew || enChanged || natChanged)) fetchExample(w);
       if (isNew) { const t = draft.theme; draft = { _for: 'new', fr: '', en: '', nat: '', theme: t, _lastTheme: t }; toast('Ajouté : ' + en[0]); render(); $('#f-fr').focus(); }
       else { toast('Enregistré'); go('words'); }
     };
@@ -660,6 +673,7 @@ function bind() {
       quiz.items = quiz.items.filter((x, k) => k <= quiz.i || x.id !== it.id); quiz.retry.delete(it.id);
       quiz.answered.forced = true; save(); render();
     };
+    const bx = $('[data-badex]'); if (bx) bx.onclick = () => { const w = data.words.find(x => x.id === quiz.items[quiz.i].id); delete w.ex; w.exBad = true; w.upd = nowIso(); save(); toast('Exemple retiré'); render(); };
     const rs = $('[data-restart]'); if (rs) rs.onclick = () => startQuiz(quiz.kind, quiz.theme);
   }
 
@@ -674,9 +688,9 @@ function bind() {
     document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { cfg.mode = b.dataset.mode; saveCfg(); setSync('idle'); render(); });
     const ex = $('#s-ex'); if (ex) ex.onchange = () => { cfg.autoEx = ex.checked; saveCfg(); };
     const cid = $('#s-cid'); if (cid) cid.onchange = () => { cfg.clientId = cid.value.trim(); saveCfg(); remote.onedrive.msal = null; };
-    const li = $('[data-od-login]'); if (li) li.onclick = () => { if (cid) { cfg.clientId = cid.value.trim(); saveCfg(); } syncNow(true); };
+    const li = $('[data-od-login]'); if (li) li.onclick = () => { li.disabled = true; li.textContent = 'Connexion en cours…'; if (cid) { cfg.clientId = cid.value.trim(); saveCfg(); } syncNow(true); };
     const lo = $('[data-od-logout]'); if (lo) lo.onclick = () => remote.onedrive.logout();
-    const gs = $('[data-gh-save]'); if (gs) gs.onclick = () => { cfg.ghRepo = $('#s-repo').value.trim(); cfg.ghToken = $('#s-tok').value.trim(); saveCfg(); syncNow(true); };
+    const gs = $('[data-gh-save]'); if (gs) gs.onclick = () => { gs.disabled = true; gs.textContent = 'Connexion en cours…'; cfg.ghRepo = $('#s-repo').value.trim(); cfg.ghToken = $('#s-tok').value.trim(); saveCfg(); syncNow(true); };
     $('[data-export]').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' })); a.download = 'mots-' + today() + '.json'; a.click(); };
     $('#s-import').onchange = async e => { try { const d = JSON.parse(await e.target.files[0].text()); if (!Array.isArray(d.words)) throw 0; data = merge(data, d); save(); toast('Fichier fusionné avec ta base'); render(); } catch { toast('Fichier illisible'); } };
   }
@@ -684,6 +698,11 @@ function bind() {
 let confirmDup = false, delArmed = false;
 
 /* ---------- démarrage ---------- */
+if ((data.exv || 1) < 2) {
+  data.words.forEach(w => { delete w.ex; });
+  data.exv = 2; save(false);
+  if (cfg.autoEx) (async () => { for (const w of data.words.slice()) { await fetchExample(w); } })();
+}
 render();
 if (cfg.mode === 'onedrive' && cfg.clientId) {
   remote.onedrive.init().then(() => { if (remote.onedrive.account()) syncNow(false); else render(); }).catch(e => setSync('err', e.message));
