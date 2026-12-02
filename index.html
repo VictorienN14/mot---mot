@@ -291,7 +291,7 @@ async function syncNow(interactive = false) {
     }
     setSync('ok', 'Synchronisé à ' + new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }));
     if (interactive) toast((cfg.mode === 'github' ? 'Connecté à GitHub' : 'Connecté à OneDrive') + ' : ' + data.words.length + ' mot' + (data.words.length > 1 ? 's' : '') + ' synchronisé' + (data.words.length > 1 ? 's' : ''), 3500);
-    if (!quiz) render();
+    if (!quiz && view !== 'add' && view !== 'settings') render();
   } catch (e) {
     console.warn(e); setSync('err', e.message);
     if (interactive) { toast(e.message, 4000); if (!quiz) render(); }
@@ -427,8 +427,8 @@ function vAdd() {
   if (!draft || draft._for !== (param || 'new')) draft = { _for: param || 'new', fr: w ? w.fr.join(', ') : '', en: w ? w.en.join(', ') : '', nat: w ? w.nat || '' : '', theme: w ? w.theme || '' : (draft && draft._lastTheme) || '', _lastTheme: draft && draft._lastTheme };
   return `<main>
     <div class="row between"><h1 style="font-size:26px">${w ? 'Modifier le mot' : 'Nouveau mot'}</h1><button class="icon-btn" aria-label="Fermer" data-go="${w ? 'words' : 'home'}">${icon('close', 16, 2.6)}</button></div>
-    <div class="col"><label class="label" for="f-fr">En français</label><input class="input disp" id="f-fr" value="${esc(draft.fr)}" autocomplete="off" autocapitalize="none"><span class="small muted">Plusieurs sens ? Sépare-les par une virgule.</span></div>
-    <div class="col"><label class="label" for="f-en">En anglais</label><input class="input disp" id="f-en" value="${esc(draft.en)}" autocomplete="off" autocapitalize="none" spellcheck="false"><span class="small muted">Ex. : deadline, due date — toutes seront acceptées au quiz.</span></div>
+    <div class="col"><label class="label" for="f-fr">En français</label><input class="input disp" id="f-fr" value="${esc(draft.fr)}" autocomplete="off" autocapitalize="sentences"><span class="small muted">Plusieurs sens ? Sépare-les par une virgule.</span></div>
+    <div class="col"><label class="label" for="f-en">En anglais</label><input class="input disp" id="f-en" value="${esc(draft.en)}" autocomplete="off" autocapitalize="sentences" spellcheck="false"><span class="small muted">Ex. : deadline, due date — toutes seront acceptées au quiz.</span></div>
     <div class="col"><span class="label">Nature</span><div class="row wrap">${NATURES.map(n => `<button class="seg ${draft.nat === n ? 'on' : ''}" data-nat="${n}">${n}</button>`).join('')}</div></div>
     <div class="col"><span class="label">Thème</span><div class="row wrap">${data.themes.map(t => { const c = PALETTE[t.c % PALETTE.length]; return `<button class="chip ${draft.theme === t.name ? 'sel' : ''}" style="background:${c.bg};color:${c.fg}" data-theme="${esc(t.name)}">${esc(t.name)}</button>`; }).join('')}
       <button class="chip outline" data-newtheme>+ Nouveau thème</button></div>
@@ -518,7 +518,7 @@ function vQuiz() {
     </div>
     <main style="padding-bottom:30px">
       <div class="col"><label class="label" for="q-ans">${it.dir === 'en' ? 'Écris la traduction en français' : 'Écris le mot en anglais'}</label>
-        <input class="input disp ${a ? (a.r === 'ok' || a.r === 'accent' || a.forced ? 'ok' : a.r === 'typo' ? 'typo' : 'ko') : ''}" id="q-ans" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" value="${esc(a ? a.text : '')}" ${a ? 'readonly' : ''}></div>
+        <input class="input disp ${a ? (a.r === 'ok' || a.r === 'accent' || a.forced ? 'ok' : a.r === 'typo' ? 'typo' : 'ko') : ''}" id="q-ans" autocomplete="off" autocapitalize="sentences" autocorrect="off" spellcheck="false" enterkeyhint="go" value="${esc(a ? a.text : '')}" ${a ? 'readonly' : ''}></div>
       ${a ? fb : `<div class="row" style="gap:10px"><button class="btn sm" style="flex:1" data-hint>1re lettre</button>${it.dir === 'en' || it.dir === 'cloze' ? `<button class="btn sm" style="flex:1" data-say="${esc(it.dir === 'cloze' ? w.ex : w.en[0])}">Écouter</button>` : ''}<button class="btn sm" style="flex:1" data-skip>Passer</button></div>`}
       <button class="btn big ${a ? 'orange' : 'dark'}" id="q-go" style="margin-top:6px">${a ? (q.i + 1 < q.items.length ? 'Mot suivant' : 'Voir le résultat') : 'Valider'}</button>
     </main>`;
@@ -651,6 +651,8 @@ function bind() {
       if (!delArmed) { delArmed = true; del.textContent = 'Toucher encore pour supprimer définitivement'; return; }
       delArmed = false; data.words = data.words.filter(x => x.id !== del.dataset.delword); data.deleted.push({ id: del.dataset.delword, at: nowIso() }); save(); toast('Mot supprimé'); go('words');
     };
+    $('#f-fr').oninput = e => { draft.fr = e.target.value; };
+    $('#f-en').oninput = e => { draft.en = e.target.value; };
     ['#f-fr', '#f-en'].forEach(id => { const el = $(id); if (el) el.onkeydown = e => { if (e.key === 'Enter') { if (id === '#f-fr') $('#f-en').focus(); else $('[data-saveword]').click(); } }; });
   }
 
