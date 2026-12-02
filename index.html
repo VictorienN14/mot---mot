@@ -336,13 +336,18 @@ const POS = { Nom: 'noun', Verbe: 'verb', Adjectif: 'adjective', Adverbe: 'adver
 async function fetchExample(w) {
   if (w.exBad) return;
   const raw = (w.en[0] || '').trim();
-  const pos = /^to\s+/i.test(raw) ? 'verb' : POS[w.nat];
+  let pos = /^to\s+/i.test(raw) ? 'verb' : POS[w.nat];
   const term = raw.replace(/^to\s+/i, '').trim();
-  if (!term || !pos || term.split(' ').length > 3) return; // sans nature connue, on ne devine pas le sens
+  if (!term || term.split(' ').length > 3) return;
   try {
     const r = await fetch('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(term));
     if (!r.ok) return;
     const j = await r.json(); let ex = null, ph = null;
+    if (!pos) { // nature inconnue : on ne prend un exemple que si le mot n'a qu'un seul emploi possible
+      const kinds = new Set(j.flatMap(e => (e.meanings || []).map(m => m.partOfSpeech)));
+      if (kinds.size !== 1) return;
+      pos = [...kinds][0];
+    }
     const re = new RegExp('\\b' + term.split(' ')[0].slice(0, Math.max(3, term.length - 2)), 'i');
     for (const e of j) {
       ph = ph || e.phonetic || (e.phonetics || []).map(p => p.text).find(Boolean);
@@ -429,7 +434,6 @@ function vAdd() {
     <div class="row between"><h1 style="font-size:26px">${w ? 'Modifier le mot' : 'Nouveau mot'}</h1><button class="icon-btn" aria-label="Fermer" data-go="${w ? 'words' : 'home'}">${icon('close', 16, 2.6)}</button></div>
     <div class="col"><label class="label" for="f-fr">En français</label><input class="input disp" id="f-fr" value="${esc(draft.fr)}" autocomplete="off" autocapitalize="sentences"><span class="small muted">Plusieurs sens ? Sépare-les par une virgule.</span></div>
     <div class="col"><label class="label" for="f-en">En anglais</label><input class="input disp" id="f-en" value="${esc(draft.en)}" autocomplete="off" autocapitalize="sentences" spellcheck="false"><span class="small muted">Ex. : deadline, due date — toutes seront acceptées au quiz.</span></div>
-    <div class="col"><span class="label">Nature</span><div class="row wrap">${NATURES.map(n => `<button class="seg ${draft.nat === n ? 'on' : ''}" data-nat="${n}">${n}</button>`).join('')}</div></div>
     <div class="col"><span class="label">Thème</span><div class="row wrap">${data.themes.map(t => { const c = PALETTE[t.c % PALETTE.length]; return `<button class="chip ${draft.theme === t.name ? 'sel' : ''}" style="background:${c.bg};color:${c.fg}" data-theme="${esc(t.name)}">${esc(t.name)}</button>`; }).join('')}
       <button class="chip outline" data-newtheme>+ Nouveau thème</button></div>
       <div id="newThemeBox" style="display:none" class="row"><input class="input" id="f-theme" placeholder="Nom du thème" style="height:44px;font-size:16px" aria-label="Nom du nouveau thème"><button class="btn sm dark" data-addtheme>OK</button></div></div>
@@ -622,7 +626,6 @@ function bind() {
 
   if (view === 'add') {
     const keep = () => { draft.fr = $('#f-fr').value; draft.en = $('#f-en').value; };
-    document.querySelectorAll('[data-nat]').forEach(b => b.onclick = () => { keep(); draft.nat = draft.nat === b.dataset.nat ? '' : b.dataset.nat; render(); });
     document.querySelectorAll('[data-theme]').forEach(b => b.onclick = () => { keep(); draft.theme = draft.theme === b.dataset.theme ? '' : b.dataset.theme; render(); });
     const nt = $('[data-newtheme]'); if (nt) nt.onclick = () => { $('#newThemeBox').style.display = 'flex'; $('#f-theme').focus(); };
     const addT = () => { const v = $('#f-theme').value.trim(); if (!v) return; keep(); ensureTheme(v); draft.theme = v; save(); render(); };
